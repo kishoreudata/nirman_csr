@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block title %}{{ code }} · Nirmaan CSR{% endblock %}{% block page_heading %}Something went wrong{% endblock %}
+{% block content %}<div class="panel-card text-center py-5"><div class="display-3 fw-bold text-success">{{ code }}</div><h3>{{ message }}</h3><a class="btn btn-brand mt-3" href="{{ url_for('dashboard') }}">Return to overview</a></div>{% endblock %}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Overview · Nirmaan CSR{% endblock %}
+{% block page_heading %}Good day, {{ session.get('name','').split(' ')[0] }}{% endblock %}
+{% block content %}
+<div class="welcome-row"><div><h1 class="page-title">Project overview</h1><p class="page-subtitle">A clear view of CSR work, progress and financial health.</p></div>
+{% if session.get('role')=='Admin' %}<a class="btn btn-brand" href="{{ url_for('projects') }}#create-project"><i class="bi bi-plus-lg me-2"></i>New project</a>{% endif %}</div>
+<div class="row g-3 metric-row">
+  <div class="col-6 col-xl-3"><div class="metric-card"><div class="metric-top"><span>Total projects</span><i class="bi bi-folder2"></i></div><div class="metric-value">{{ stats.total or 0 }}</div><div class="metric-foot">Across all CSR initiatives</div></div></div>
+  <div class="col-6 col-xl-3"><div class="metric-card"><div class="metric-top"><span>Active projects</span><i class="bi bi-activity"></i></div><div class="metric-value">{{ stats.active or 0 }}</div><div class="metric-foot">Currently in progress</div></div></div>
+  <div class="col-6 col-xl-3"><div class="metric-card"><div class="metric-top"><span>Completed</span><i class="bi bi-check2-circle"></i></div><div class="metric-value">{{ stats.completed or 0 }}</div><div class="metric-foot">Successfully delivered</div></div></div>
+  <div class="col-6 col-xl-3"><div class="metric-card"><div class="metric-top"><span>Past due</span><i class="bi bi-calendar2-x"></i></div><div class="metric-value">{{ stats.overdue or 0 }}</div><div class="metric-foot">Projects past end date</div></div></div>
+</div>
+<div class="row g-3 mt-1">
+  <div class="col-xl-8"><div class="panel-card h-100"><div class="panel-heading"><div><h5>Recent projects</h5><p>Latest CSR initiatives in your workspace</p></div><a href="{{ url_for('projects') }}">View all <i class="bi bi-arrow-up-right"></i></a></div>
+  {% if projects %}<div class="table-responsive"><table class="table align-middle app-table"><thead><tr><th>Project</th><th>Donor</th><th>Progress</th><th>Status</th></tr></thead><tbody>
+  {% for p in projects %}<tr><td><a class="table-primary-link" href="{{ url_for('project_detail',project_id=p.project_id) }}">{{ p.project_name }}</a><small class="d-block text-muted">{{ p.project_code }}</small></td><td>{{ p.donor or '—' }}</td><td><div class="progress-label">{{ '%.0f'|format(p.progress or 0) }}%</div><div class="progress slim"><div class="progress-bar" style="width:{{ p.progress or 0 }}%"></div></div></td><td><span class="status-badge">{{ p.project_status }}</span></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state"><i class="bi bi-folder-plus"></i><strong>No projects yet</strong><span>Create the first CSR project to get started.</span><a href="{{ url_for('projects') }}">Go to projects</a></div>{% endif %}</div></div>
+  <div class="col-xl-4"><div class="panel-card h-100"><div class="panel-heading"><div><h5>Financial snapshot</h5><p>Approved budget versus recorded spend</p></div><i class="bi bi-wallet2 panel-icon"></i></div>
+    <div class="finance-total"><span>Total approved budget</span><strong>₹{{ '{:,.0f}'.format(finance.budget or 0) }}</strong></div>
+    <div class="finance-total"><span>Recorded expenditure</span><strong>₹{{ '{:,.0f}'.format(spend.spent or 0) }}</strong></div>
+    {% set utilization = ((spend.spent or 0) / (finance.budget or 1) * 100) if finance.budget else 0 %}
+    <div class="d-flex justify-content-between small mt-3 mb-2"><span>Budget utilization</span><strong>{{ '%.1f'|format(utilization) }}%</strong></div><div class="progress"><div class="progress-bar green-bar" style="width:{{ [utilization,100]|min }}%"></div></div>
+    <a class="btn btn-outline-brand w-100 mt-4" href="{{ url_for('finance') }}">View financials</a>
+  </div></div>
+</div>
+<div class="row g-3 mt-1"><div class="col-12"><div class="panel-card"><div class="panel-heading"><div><h5>Upcoming milestones</h5><p>Keep an eye on the next delivery points</p></div><a href="{{ url_for('progress') }}">Update progress <i class="bi bi-arrow-up-right"></i></a></div>
+{% if upcoming %}<div class="row g-3">{% for m in upcoming %}<div class="col-md-6 col-xl-4"><div class="milestone-mini"><div class="d-flex justify-content-between"><span class="mini-tag">MILESTONE</span><span class="status-badge">{{ m.status }}</span></div><strong>{{ m.milestone_name }}</strong><span>{{ m.project_name }} · {{ m.activity_name }}</span><small><i class="bi bi-calendar-event me-1"></i>{{ m.due_date or 'No due date' }}</small></div></div>{% endfor %}</div>{% else %}<div class="empty-inline">No milestones have been added yet.</div>{% endif %}</div></div></div>
+{% endblock %}

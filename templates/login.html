@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Nirmaan CSR{% endblock %}
+{% block auth_content %}
+<div class="login-page">
+  <div class="login-art">
+    <div class="login-brand"><span class="brand-mark">N</span><span>Nirmaan<span class="brand-sub">CSR CONNECT</span></span></div>
+    <div class="login-message"><span class="eyebrow light">ONE SHARED VIEW</span><h1>Better visibility.<br><em>Stronger impact.</em></h1><p>Bring project partnerships, on-ground activities and progress updates together in one workspace.</p></div>
+    <div class="login-art-footer">Digitizing CSR project activity & progress tracking</div>
+  </div>
+  <div class="login-panel">
+    <div class="login-form-wrap">
+      <span class="eyebrow">WELCOME BACK</span><h2>Sign in to your workspace</h2><p class="muted">Use your Nirmaan CSR Connect account to continue.</p>
+      <form method="post" class="mt-4">
+        <label class="form-label">Email address</label><input class="form-control form-control-lg" type="email" name="email" placeholder="you@organization.org" required>
+        <label class="form-label mt-3">Password</label><input class="form-control form-control-lg" type="password" name="password" placeholder="Enter your password" required>
+        <button class="btn btn-brand btn-lg w-100 mt-4">Sign in <i class="bi bi-arrow-right ms-2"></i></button>
+      </form>
+      <div class="demo-credentials"><strong>Demo administrator</strong><br>admin@nirmaan.local<br><span>Password: Admin@123</span></div>
+      <small class="muted">Demo credentials are for local testing only. Change them before deployment.</small>
+    </div>
+  </div>
+</div>
+{% endblock %}

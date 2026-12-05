@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block title %}Progress updates · Nirmaan CSR{% endblock %}{% block page_heading %}Progress updates{% endblock %}
+{% block content %}
+<div class="welcome-row"><div><h1 class="page-title">Progress updates</h1><p class="page-subtitle">Capture changes as work happens. Each submission is retained in history.</p></div></div>
+<div class="row g-3"><div class="col-xl-5"><div class="panel-card"><div class="panel-heading"><div><h5>Record an update</h5><p>Share the latest activity status</p></div></div><form method="post">
+<label class="form-label">Activity *</label><select name="activity_id" id="activitySelect" class="form-select" required><option value="">Select activity</option>{% for a in activities %}<option value="{{ a.activity_id }}">{{ a.project_name }} · {{ a.activity_name }}</option>{% endfor %}</select>
+<label class="form-label mt-3">Related milestone</label><select name="milestone_id" id="milestoneSelect" class="form-select"><option value="">No specific milestone</option>{% for m in milestones %}<option value="{{ m.milestone_id }}" data-activity="{{ m.activity_id }}">{{ m.milestone_name }}</option>{% endfor %}</select>
+<label class="form-label mt-3">Completion percentage <span id="percentLabel" class="float-end fw-semibold">0%</span></label><input type="range" name="progress_percentage" id="percentRange" min="0" max="100" value="0" class="form-range">
+<label class="form-label mt-2">Work completed</label><textarea name="work_completed" class="form-control" rows="2" placeholder="What has been completed?"></textarea>
+<label class="form-label mt-3">Challenges or blockers</label><textarea name="challenges" class="form-control" rows="2" placeholder="Any issues requiring attention?"></textarea>
+<label class="form-label mt-3">Next steps</label><textarea name="next_steps" class="form-control" rows="2"></textarea>
+<label class="form-label mt-3">Additional remarks</label><textarea name="remarks" class="form-control" rows="2"></textarea>
+<button class="btn btn-brand w-100 mt-3">Save progress update</button></form></div></div>
+<div class="col-xl-7"><div class="panel-card"><div class="panel-heading"><div><h5>Update history</h5><p>Latest 30 submitted updates</p></div><span class="mini-tag">AUDITABLE HISTORY</span></div>
+<div class="history-list">{% for h in history %}<div class="history-item"><div class="history-dot"></div><div class="history-content"><div class="d-flex justify-content-between gap-2"><strong>{{ h.activity_name }}</strong><span class="history-percent">{{ '%.0f'|format(h.progress_percentage) }}%</span></div><small>{{ h.project_name }} · {{ h.updated_by_name }} · {{ h.created_at }}</small>{% if h.work_completed %}<p>{{ h.work_completed }}</p>{% endif %}{% if h.challenges %}<div class="challenge-note"><i class="bi bi-exclamation-circle me-1"></i>{{ h.challenges }}</div>{% endif %}</div></div>{% else %}<div class="empty-inline">No progress updates have been recorded yet.</div>{% endfor %}</div></div></div></div>
+{% endblock %}
+{% block scripts %}<script>
+const range=document.getElementById('percentRange');const label=document.getElementById('percentLabel');
+range.addEventListener('input',()=>label.textContent=range.value+'%');
+const act=document.getElementById('activitySelect'), ms=document.getElementById('milestoneSelect');
+act.addEventListener('change',()=>{[...ms.options].forEach((o,i)=>{if(i===0){o.hidden=false;return;}o.hidden=o.dataset.activity!==act.value;});ms.value='';});
+</script>{% endblock %}
