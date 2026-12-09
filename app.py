@@ -1,6 +1,8 @@
 import os
 import csv
 import io
+import webbrowser
+import threading
 from datetime import date, datetime
 from functools import wraps
 
@@ -25,18 +27,33 @@ DB_CONFIG = {
 def get_db():
     return mysql.connector.connect(**DB_CONFIG)
 
+
 def query(sql, params=(), one=False, commit=False):
     conn = get_db()
     cur = conn.cursor(dictionary=True)
+
     try:
-        cur.execute(sql, params)
+        try:
+            cur.execute(sql, params)
+        except Exception as exc:
+            print("\n========== SQL QUERY FAILED ==========")
+            print("ERROR:", exc)
+            print("SQL QUERY:")
+            print(sql)
+            print("PARAMETERS:", params)
+            print("======================================\n")
+            raise
+
         if commit:
             conn.commit()
             return cur.lastrowid
+
         return cur.fetchone() if one else cur.fetchall()
+
     finally:
         cur.close()
         conn.close()
+
 
 def execute(sql, params=()):
     return query(sql, params, commit=True)
@@ -270,30 +287,66 @@ def logout():
 
 @app.route("/dashboard")
 @login_required
+
 def dashboard():
     stats = query("""
-        SELECT COUNT(*) total,
-        SUM(project_status='Active') active,
-        SUM(project_status='Completed') completed,
-        SUM(project_status NOT IN ('Completed','Cancelled') AND end_date < CURDATE()) overdue
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(project_status = 'Active'), 0) AS active,
+            COALESCE(SUM(project_status = 'Completed'), 0) AS completed,
+            COALESCE(SUM(
+                project_status NOT IN ('Completed', 'Cancelled')
+                AND end_date < CURDATE()
+            ), 0) AS overdue
         FROM projects
     """, one=True)
-    finance = query("""SELECT COALESCE(SUM(approved_budget),0) budget FROM projects""", one=True)
-    spend = query("SELECT COALESCE(SUM(amount),0) spent FROM expenses", one=True)
-    recent = query("""SELECT p.*, d.organization_name donor,
-        COALESCE((SELECT SUM(a.weight * COALESCE((SELECT pu.progress_percentage
-          FROM progress_updates pu WHERE pu.activity_id=a.activity_id
-          ORDER BY pu.created_at DESC LIMIT 1),0)) /
-          NULLIF((SELECT SUM(a2.weight) FROM activities a2 WHERE a2.project_id=p.project_id),0),0) progress
-        FROM projects p LEFT JOIN donors d ON p.donor_id=d.donor_id
-        ORDER BY p.created_at DESC LIMIT 6""")
-    upcoming = query("""SELECT m.milestone_name, m.due_date, m.status, a.activity_name,
-        p.project_name FROM milestones m JOIN activities a ON m.activity_id=a.activity_id
-        JOIN projects p ON a.project_id=p.project_id
-        WHERE m.status <> 'Completed' ORDER BY m.due_date LIMIT 6""")
-    return render_template("dashboard.html", stats=stats or {}, finance=finance or {},
-                           spend=spend or {}, projects=recent, upcoming=upcoming)
 
+    finance = query("""
+        SELECT COALESCE(SUM(approved_budget), 0) AS budget
+        FROM projects
+    """, one=True)
+
+    spend = query("""
+        SELECT COALESCE(SUM(amount), 0) AS spent
+        FROM expenses
+    """, one=True)
+
+    
+    recent = query("""
+        SELECT
+            p.*,
+            d.organization_name AS donor,
+            0 AS project_progress
+        FROM projects p
+        LEFT JOIN donors d
+            ON p.donor_id = d.donor_id
+        ORDER BY p.created_at DESC
+        LIMIT 6
+    """)
+
+    upcoming = query("""
+        SELECT
+            m.milestone_name,
+            m.due_date,
+            m.status,
+            a.activity_name,
+            p.project_name
+        FROM milestones m
+        JOIN activities a ON m.activity_id = a.activity_id
+        JOIN projects p ON a.project_id = p.project_id
+        WHERE m.status <> 'Completed'
+        ORDER BY m.due_date
+        LIMIT 6
+    """)
+
+    return render_template(
+        "dashboard.html",
+        stats=stats or {},
+        finance=finance or {},
+        spend=spend or {},
+        projects=recent,
+        upcoming=upcoming
+    )
 @app.route("/donors", methods=["GET", "POST"])
 @login_required
 @roles_required("Admin", "Partnerships")
@@ -325,11 +378,23 @@ def projects():
                  request.form.get("project_status", "Planning"), session["user_id"]))
         flash("CSR project created.", "success")
         return redirect(url_for("projects"))
-    sql = """SELECT p.*, d.organization_name donor,
-             COALESCE((SELECT SUM(a.weight * COALESCE((SELECT pu.progress_percentage FROM progress_updates pu
-             WHERE pu.activity_id=a.activity_id ORDER BY pu.created_at DESC LIMIT 1),0)) /
-             NULLIF((SELECT SUM(a2.weight) FROM activities a2 WHERE a2.project_id=p.project_id),0),0) progress
-             FROM projects p LEFT JOIN donors d ON p.donor_id=d.donor_id ORDER BY p.created_at DESC"""
+    
+    
+    
+    
+    sql = """
+        SELECT
+            p.*,
+            d.organization_name AS donor,
+            0 AS project_progress
+        FROM projects p
+        LEFT JOIN donors d
+            ON p.donor_id = d.donor_id
+        ORDER BY p.created_at DESC
+    """
+    print("\n========== ACTUAL SQL ==========")
+    print(sql)
+    print("================================")
     items = query(sql)
     donor_items = query("SELECT donor_id,organization_name FROM donors ORDER BY organization_name")
     return render_template("projects.html", projects=items, donors=donor_items)
@@ -563,8 +628,22 @@ if __name__ == "__main__":
     try:
         init_db()
         print("Database tables are ready.")
+
     except Error as exc:
         print("Database connection failed:", exc)
         print("Check MySQL is running and your .env/database settings are correct.")
         raise
-    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG", "1") == "1")
+
+    # Automatically open the application in the browser
+    def open_browser():
+        webbrowser.open_new("http://127.0.0.1:5000")
+
+    threading.Timer(1.5, open_browser).start()
+
+    # Start Flask application
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "5000")),
+        debug=os.getenv("FLASK_DEBUG", "1") == "1",
+        use_reloader=False
+    )
