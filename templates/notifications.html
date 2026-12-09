@@ -1,2 +1,14 @@
-{% extends "base.html" %}{% block title %}Notifications · Nirmaan CSR{% endblock %}{% block page_heading %}Notifications{% endblock %}
-{% block content %}<div class="welcome-row"><div><h1 class="page-title">Notifications</h1><p class="page-subtitle">Updates and reminders for your workspace.</p></div></div><div class="panel-card">{% for n in notifications %}<div class="notification-row"><div class="notification-icon"><i class="bi bi-bell"></i></div><div><strong>{{ n.message }}</strong><small>{{ n.created_at }} · {{ n.notification_type }}</small></div></div>{% else %}<div class="empty-inline">You are all caught up. Notifications will appear here.</div>{% endfor %}</div>{% endblock %}
+{% extends "base.html" %}
+{% block title %}Notifications · Nirmaan CSR{% endblock %}
+{% block page_heading %}Notifications{% endblock %}
+{% block content %}
+<div class="welcome-row"><div><h1 class="page-title">Notifications</h1><p class="page-subtitle">Assignments, project changes and progress updates for your work.</p></div></div>
+<div class="panel-card">
+  {% for n in notifications %}
+  <div class="notification-row {% if not n.is_read %}border-start border-3 ps-3{% endif %}">
+    <div class="notification-icon"><i class="bi {% if n.notification_type == 'assignment' %}bi-person-check{% elif n.notification_type == 'status' %}bi-arrow-repeat{% elif n.notification_type == 'progress' %}bi-graph-up-arrow{% else %}bi-bell{% endif %}"></i></div>
+    <div><strong>{{ n.message }}</strong><small class="d-block text-muted">{{ n.created_at }} · {{ n.notification_type|title }}{% if not n.is_read %} · New{% endif %}</small></div>
+  </div>
+  {% else %}<div class="empty-inline">You are all caught up. Notifications will appear here when work is assigned or updated.</div>{% endfor %}
+</div>
+{% endblock %}

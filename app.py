@@ -58,6 +58,16 @@ def query(sql, params=(), one=False, commit=False):
 def execute(sql, params=()):
     return query(sql, params, commit=True)
 
+def notify_users(user_ids, message, notification_type="info", project_id=None):
+    """Create in-app notifications for a group of users."""
+    for user_id in sorted({int(uid) for uid in user_ids if uid}):
+        execute(
+            """INSERT INTO notifications(user_id, project_id, message, notification_type)
+               VALUES(%s, %s, %s, %s)""",
+            (user_id, project_id, message, notification_type)
+        )
+
+
 def login_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -148,6 +158,15 @@ def init_db():
         FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE CASCADE,
         FOREIGN KEY (assigned_to) REFERENCES users(user_id) ON DELETE SET NULL
     ) ENGINE=InnoDB""",
+    """CREATE TABLE IF NOT EXISTS activity_assignments (
+        assignment_id INT AUTO_INCREMENT PRIMARY KEY,
+        activity_id INT NOT NULL,
+        user_id INT NOT NULL,
+        assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_activity_user (activity_id, user_id),
+        FOREIGN KEY (activity_id) REFERENCES activities(activity_id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+    ) ENGINE=InnoDB""",
     """CREATE TABLE IF NOT EXISTS milestones (
         milestone_id INT AUTO_INCREMENT PRIMARY KEY,
         activity_id INT NOT NULL,
@@ -225,6 +244,10 @@ def init_db():
     try:
         for statement in statements:
             cur.execute(statement)
+        # Preserve existing single-assignee activities in the new multi-assignee table.
+        cur.execute("""INSERT IGNORE INTO activity_assignments(activity_id, user_id)
+                       SELECT activity_id, assigned_to FROM activities
+                       WHERE assigned_to IS NOT NULL""")
         for role, desc in [
             ("Admin", "Full application administration"),
             ("Partnerships", "Donor relationship and project monitoring"),
@@ -378,26 +401,43 @@ def projects():
                  request.form.get("project_status", "Planning"), session["user_id"]))
         flash("CSR project created.", "success")
         return redirect(url_for("projects"))
-    
-    
-    
-    
-    sql = """
-        SELECT
-            p.*,
-            d.organization_name AS donor,
-            0 AS project_progress
-        FROM projects p
-        LEFT JOIN donors d
-            ON p.donor_id = d.donor_id
-        ORDER BY p.created_at DESC
-    """
-    print("\n========== ACTUAL SQL ==========")
-    print(sql)
-    print("================================")
-    items = query(sql)
+
+    items = query("""SELECT p.*, d.organization_name AS donor, 0 AS project_progress
+                     FROM projects p LEFT JOIN donors d ON p.donor_id=d.donor_id
+                     ORDER BY p.created_at DESC""")
     donor_items = query("SELECT donor_id,organization_name FROM donors ORDER BY organization_name")
     return render_template("projects.html", projects=items, donors=donor_items)
+
+
+@app.route("/projects/<int:project_id>/edit", methods=["GET", "POST"])
+@login_required
+@roles_required("Admin")
+def edit_project(project_id):
+    project = query("SELECT * FROM projects WHERE project_id=%s", (project_id,), one=True)
+    if not project:
+        abort(404)
+    if request.method == "POST":
+        new_status = request.form.get("project_status", "Planning")
+        old_status = project["project_status"]
+        execute("""UPDATE projects SET project_name=%s, donor_id=%s, description=%s,
+                   category=%s, location=%s, start_date=%s, end_date=%s,
+                   approved_budget=%s, project_status=%s WHERE project_id=%s""",
+                (request.form["project_name"].strip(), request.form.get("donor_id") or None,
+                 request.form.get("description"), request.form.get("category"),
+                 request.form.get("location"), request.form.get("start_date") or None,
+                 request.form.get("end_date") or None, request.form.get("approved_budget") or 0,
+                 new_status, project_id))
+        if new_status != old_status:
+            recipients = query("""SELECT user_id FROM project_members WHERE project_id=%s
+                                  UNION SELECT created_by AS user_id FROM projects WHERE project_id=%s""",
+                               (project_id, project_id))
+            notify_users([r["user_id"] for r in recipients],
+                         f"Project '{project['project_name']}' status changed from {old_status} to {new_status}.",
+                         "status", project_id)
+        flash("Project details updated successfully.", "success")
+        return redirect(url_for("project_detail", project_id=project_id))
+    donors = query("SELECT donor_id, organization_name FROM donors ORDER BY organization_name")
+    return render_template("edit_project.html", project=project, donors=donors)
 
 @app.route("/projects/<int:project_id>")
 @login_required
@@ -408,6 +448,9 @@ def project_detail(project_id):
     if not project:
         abort(404)
     activities = query("""SELECT a.*,u.full_name assignee,
+        (SELECT GROUP_CONCAT(u2.full_name ORDER BY u2.full_name SEPARATOR ', ')
+         FROM activity_assignments aa JOIN users u2 ON aa.user_id=u2.user_id
+         WHERE aa.activity_id=a.activity_id) assigned_names,
         COALESCE((SELECT pu.progress_percentage FROM progress_updates pu
         WHERE pu.activity_id=a.activity_id ORDER BY pu.created_at DESC LIMIT 1),0) progress
         FROM activities a LEFT JOIN users u ON a.assigned_to=u.user_id
@@ -442,22 +485,40 @@ def assign_project(project_id):
 @login_required
 def activities():
     if request.method == "POST":
-        execute("""INSERT INTO activities(project_id,activity_name,description,assigned_to,start_date,
+        project_id = int(request.form["project_id"])
+        assigned_users = sorted({int(uid) for uid in request.form.getlist("assigned_users") if uid})
+        lead_user = int(request.form["lead_user"]) if request.form.get("lead_user") else (assigned_users[0] if assigned_users else None)
+        if lead_user and lead_user not in assigned_users:
+            assigned_users.append(lead_user)
+            assigned_users.sort()
+        activity_id = execute("""INSERT INTO activities(project_id,activity_name,description,assigned_to,start_date,
                    due_date,priority,status,weight) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (request.form["project_id"], request.form["activity_name"], request.form.get("description"),
-                 request.form.get("assigned_to") or None, request.form.get("start_date") or None,
+                (project_id, request.form["activity_name"], request.form.get("description"),
+                 lead_user, request.form.get("start_date") or None,
                  request.form.get("due_date") or None, request.form.get("priority", "Medium"),
                  request.form.get("status", "Not Started"), request.form.get("weight") or 1))
-        flash("Activity created.", "success")
+        for user_id in assigned_users:
+            execute("INSERT IGNORE INTO activity_assignments(activity_id,user_id) VALUES(%s,%s)",
+                    (activity_id, user_id))
+        project = query("SELECT project_name FROM projects WHERE project_id=%s", (project_id,), one=True)
+        notify_users(assigned_users,
+                     f"You have been assigned to activity '{request.form['activity_name']}' in project '{project['project_name']}'.",
+                     "assignment", project_id)
+        flash("Activity created and team members assigned.", "success")
         return redirect(url_for("activities"))
+
     items = query("""SELECT a.*,p.project_name,u.full_name assignee,
+        (SELECT GROUP_CONCAT(u2.full_name ORDER BY u2.full_name SEPARATOR ', ')
+         FROM activity_assignments aa JOIN users u2 ON aa.user_id=u2.user_id
+         WHERE aa.activity_id=a.activity_id) assigned_names,
         COALESCE((SELECT pu.progress_percentage FROM progress_updates pu WHERE pu.activity_id=a.activity_id
         ORDER BY pu.created_at DESC LIMIT 1),0) progress
         FROM activities a JOIN projects p ON a.project_id=p.project_id
         LEFT JOIN users u ON a.assigned_to=u.user_id ORDER BY a.due_date""")
     project_items = query("SELECT project_id,project_name FROM projects WHERE project_status <> 'Cancelled' ORDER BY project_name")
     ops_users = query("""SELECT u.user_id,u.full_name FROM users u JOIN roles r ON u.role_id=r.role_id
-                         WHERE r.role_name='Operations' AND u.is_active=1 ORDER BY u.full_name""")
+                         WHERE u.is_active=1 AND r.role_name IN ('Operations','Partnerships','Admin')
+                         ORDER BY u.full_name""")
     return render_template("activities.html", activities=items, projects=project_items, users=ops_users)
 
 @app.route("/activities/<int:activity_id>/milestone", methods=["POST"])
@@ -467,7 +528,16 @@ def add_milestone(activity_id):
                VALUES(%s,%s,%s,%s,%s)""",
             (activity_id, request.form["milestone_name"], request.form.get("description"),
              request.form.get("due_date") or None, request.form.get("status", "Not Started")))
-    flash("Milestone added.", "success")
+    activity_info = query("""SELECT a.activity_name, a.project_id, p.project_name
+                              FROM activities a JOIN projects p ON a.project_id=p.project_id
+                              WHERE a.activity_id=%s""", (activity_id,), one=True)
+    assigned_rows = query("""SELECT user_id FROM activity_assignments WHERE activity_id=%s
+                             UNION SELECT assigned_to AS user_id FROM activities
+                             WHERE activity_id=%s AND assigned_to IS NOT NULL""", (activity_id, activity_id))
+    notify_users([r["user_id"] for r in assigned_rows],
+                 f"A new milestone was added to activity '{activity_info['activity_name']}' in project '{activity_info['project_name']}'.",
+                 "milestone", activity_info["project_id"])
+    flash("Milestone added and assigned team members notified.", "success")
     return redirect(url_for("activities"))
 
 @app.route("/progress", methods=["GET", "POST"])
@@ -485,6 +555,15 @@ def progress():
                  request.form.get("next_steps"), request.form.get("remarks")))
         status = "Completed" if percentage >= 100 else ("In Progress" if percentage > 0 else "Not Started")
         execute("UPDATE activities SET status=%s WHERE activity_id=%s", (status, activity_id))
+        activity_info = query("""SELECT a.activity_name, a.project_id, p.project_name
+                                  FROM activities a JOIN projects p ON a.project_id=p.project_id
+                                  WHERE a.activity_id=%s""", (activity_id,), one=True)
+        assigned_rows = query("""SELECT user_id FROM activity_assignments WHERE activity_id=%s
+                                 UNION SELECT assigned_to AS user_id FROM activities
+                                 WHERE activity_id=%s AND assigned_to IS NOT NULL""", (activity_id, activity_id))
+        notify_users([r["user_id"] for r in assigned_rows if r["user_id"] != session["user_id"]],
+                     f"Progress updated for '{activity_info['activity_name']}' ({percentage:.0f}%) in project '{activity_info['project_name']}'.",
+                     "progress", activity_info["project_id"])
         if milestone_id:
             execute("""UPDATE milestones SET completion_percentage=%s,status=%s,
                        completed_date=IF(%s>=100,CURDATE(),NULL) WHERE milestone_id=%s""",
